@@ -31,12 +31,12 @@ graph TD
     J -->|Run / Test| K[Emulator / Physical Amiga]
 ```
 
-### A. AmigaPlayground.app (SwiftUI Desktop IDE)
+### A. AmigaPlayground.app (SwiftUI Desktop IDE — companion repo [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground))
 A retro-themed IDE featuring custom HSL Workbench orange and Amiga deep-blue styling. 
 * **Key Integrations**: 
   * Live async `Process` compiler calls to `/usr/local/bin/vasmm68k_mot` via NDK 3.9 targets.
   * ADF creation using `amitools` (`xdftool`) inside local `.venv/bin/xdftool`.
-  * Dynamic scanning of `.rom` and `.zip` Kickstarts in `/Users/megov/code/GitHub/littlethings/Amiga/commodore-amiga-firmware`.
+  * Dynamic scanning of `.rom` and `.zip` Kickstarts in the configured local Kickstart firmware directory.
   * **Option B In-App Emulation**: Embedded `WKWebView` wrapping `vamigaweb.github.io` with a custom JavaScript drag-and-drop simulation engine executing base64 floppy payload injections with 100% reliability.
 
 ### B. mcp-server-vamigaweb (Playwright MCP Server)
@@ -67,7 +67,7 @@ We integrated 8 comprehensive, target-bound unit tests under `AmigaPlaygroundTes
 8. **`testOllamaServiceApiUrl`**: Asserts endpoint generation logic matches provider configurations (`Ollama` vs `LM Studio`) and custom URL overrides.
 
 ### II. The VASM Compiler Validation Gate
-Standard unit tests cannot verify 16-bit timing loops or hardware register calls. The dataset pipeline ([prepare_dataset.py](file:///Users/megov/code/GitHub/littlethings/Amiga/aMiLa/fine_tuning/prepare_dataset.py)) solves this:
+Standard unit tests cannot verify 16-bit timing loops or hardware register calls. The dataset pipeline ([prepare_dataset.py](fine_tuning/prepare_dataset.py)) solves this:
 * **Static Analysis & Filtering**: Crawls 1,131 ASM templates.
 * **Compilation Gate**: Spawns an async compiler process on each block. Only records that output **zero errors** are written to the training `.jsonl` corpus.
 * **Zero-relocation-error constraints**: Structured templates to keep `CODE` and `DATA` variables in a unified section (`SECTION Code,CODE`), resolving VASM hunk-relocation conflicts entirely.
@@ -91,8 +91,8 @@ We offer both manual and automated visual regression pathways to confirm code pr
 
 ## 📈 4. Verification Checklists
 
-- [x] **AmigaPlayground Swift Codebase**: Builds with zero compilation errors (`xcodebuild` checked).
+- [x] **AmigaPlayground Swift Codebase**: Builds with zero compilation errors (`xcodebuild` checked; now in [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground)).
 - [x] **8 Native Swift Unit Tests**: 100% Green (`swift test` and `xcodebuild test` fully passing).
 - [x] **vAmigaWeb MCP Server**: Bundles successfully (`tsc` compiled).
 - [x] **OFS ADF Formatting Tool (`amitools`)**: Configured and executing inside `.venv/bin/xdftool`.
-- [x] **Repository Links**: Restructured `README.md` to point strictly to the owner's open-source issue tracker at `GINNOV/littlethings`.
+- [x] **Repository Links**: Restructured `README.md` to point strictly to the owner's open-source issue tracker at [`GINNOV/aMiLa`](https://github.com/GINNOV/aMiLa).

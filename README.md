@@ -11,8 +11,7 @@ The suite comprises a **local GPU-accelerated fine-tuning pipeline** (trained on
 If you are a retro enthusiast, hobbyist, or demo-scene coder who wants to generate, assemble, and test Amiga 68k assembly code instantly, follow this guide!
 
 ### Step 1: Open the Native macOS Editor
-1. Double-click the pre-compiled **`AmigaPlayground.app`** bundle located in:
-   `AmigaPlayground/AmigaPlayground.app`
+1. Double-click the pre-compiled **`AmigaPlayground.app`** bundle from the companion [AmigaPlayground](https://github.com/GINNOV/AmigaPlayground) repository.
 2. You will be greeted by the classic Workbench v3.9-styled layout, featuring a synchronized line-number IDE editor on the right and an AI Assistant panel with an animated, bouncing 3D **Amiga Boing Ball** on the left.
 
 ### Step 2: Load Gold Standard Assembly Examples
@@ -71,22 +70,22 @@ graph TD
 
 ### Agent / parallel worktrees
 
-Keep the monorepo primary checkout clean for integration. For multi-step agent work:
+Keep the primary checkout clean for integration. For multi-step agent work:
 
 ```bash
-# from littlethings root on master
-git worktree add -b feat-amila-task ../littlethings-feat-amila-task master
-cd ../littlethings-feat-amila-task
-bash Amiga/aMiLa/scripts/setup-worktree.sh
+# from aMiLa root on master
+git worktree add -b feat-amila-task ../aMiLa-feat-amila-task master
+cd ../aMiLa-feat-amila-task
+bash scripts/setup-worktree.sh
 # optional large assets:
-#   COPY_RUNTIME=1 bash Amiga/aMiLa/scripts/setup-worktree.sh
-#   DOWNLOAD_MODEL=1 bash Amiga/aMiLa/scripts/setup-worktree.sh
+#   COPY_RUNTIME=1 bash scripts/setup-worktree.sh
+#   DOWNLOAD_MODEL=1 bash scripts/setup-worktree.sh
 ```
 
 See `AGENTS.md` and `scripts/setup-worktree.sh`. Only one process should bind MLX/LM port **1234** across worktrees.
 
 ### Repository Layout
-* **`AmigaPlayground/`**: High-performance, native macOS SwiftUI desktop workspace.
+* **Companion repo [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground)**: High-performance, native macOS SwiftUI desktop workspace.
   * `AmigaPlaygroundApp.swift`: Application entry point.
   * `ContentView.swift`: Classic Amiga Workbench window chrome, custom segmented buttons, NSSavePanel file dialog integrations, and chat widgets.
   * `CompilerService.swift`: Process wrapper handles async execution of `vasmm68k_mot` and formats ADF disks using local `xdftool` command chains.
@@ -172,17 +171,17 @@ Endpoint: `http://localhost:1234/v1/chat/completions` — model id **`amiga-play
 
 ### SwiftUI Application Compilation
 
-We provide both a double-clickable native Xcode project and a raw terminal compilation script to package the Swift desktop editor:
+The native macOS SwiftUI editor now lives in the companion repository [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground). From a checkout of `AmigaPlayground`, both a native Xcode project and a raw terminal compilation script are provided:
 
 #### Option A: Native Xcode Project (Recommended)
-1. Open the **`AmigaPlayground/AmigaPlayground.xcodeproj`** directory in Xcode.
+1. Open **`AmigaPlayground.xcodeproj`** in Xcode.
 2. Select the **`AmigaPlayground`** scheme.
 3. Press **`Cmd + R`** to build and run the playground natively!
 
 #### Option B: Terminal `swiftc` Compilation
 To compile via the command line:
 ```bash
-cd ../AmigaPlayground
+cd /path/to/AmigaPlayground
 # Create bundle directories
 mkdir -p AmigaPlayground.app/Contents/MacOS
 # Compile native binary with framework mappings
@@ -216,7 +215,7 @@ High complexity coupled with low coverage is an anti-pattern. We enforce a **CRA
 We welcome contributions to the fine-tuning prompts, new assembly gold examples, and SwiftUI UI refinements.
 
 If you encounter gaps where the assembler or model needs optimization, please open an issue at:
-👉 [https://github.com/GINNOV/littlethings/issues](https://github.com/GINNOV/littlethings/issues)
+👉 [https://github.com/GINNOV/aMiLa/issues](https://github.com/GINNOV/aMiLa/issues)
 
 > [!WARNING]
 > **Privacy Reminder**: When submitting bug details or log contents, ensure you strip any sensitive or proprietary code blocks from your descriptions before publishing.

@@ -2,23 +2,23 @@
 
 ## Layout
 
-- `AmigaPlayground/` — native macOS SwiftUI editor (Xcode + SPM)
+- Companion repo [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground) — native macOS SwiftUI editor (Xcode + SPM)
 - `fine_tuning/` — MLX LoRA runtime / `uv` Python server (`serve_playground.py`)
 - `scripts/setup-worktree.sh` — bootstrap after `git worktree add`
 
 ## Worktrees
 
-`aMiLa` lives inside the **littlethings** monorepo. Multi-step agent work should use a linked worktree of littlethings, then bootstrap:
+`aMiLa` is a standalone repository ([`GINNOV/aMiLa`](https://github.com/GINNOV/aMiLa)). Multi-step agent work should use a linked worktree, then bootstrap:
 
 ```bash
-# from littlethings primary on master
-git worktree add -b feat-amila-x ../littlethings-feat-amila-x master
-cd ../littlethings-feat-amila-x
-bash Amiga/aMiLa/scripts/setup-worktree.sh
+# from aMiLa primary on master
+git worktree add -b feat-amila-x ../aMiLa-feat-amila-x master
+cd ../aMiLa-feat-amila-x
+bash scripts/setup-worktree.sh
 # optional: COPY_RUNTIME=1  or  DOWNLOAD_MODEL=1
 ```
 
-Cursor may run setup via `Amiga/aMiLa/.cursor/worktrees.json` (path is relative to monorepo root).
+Cursor may run setup via `.cursor/worktrees.json` (path is relative to repository root).
 
 Do not run two MLX servers on port **1234** at once. Prefer one shared server from primary, or pick another port.
 
@@ -27,9 +27,9 @@ Xcode build products use `AMIGA_PLAYGROUND_BUILD_DIR` (set by the setup script) 
 ## Commands
 
 ```bash
-# Swift app
-cd Amiga/aMiLa/AmigaPlayground && bash script/build_and_run.sh
+# Swift app (companion repo: https://github.com/GINNOV/AmigaPlayground)
+cd ../AmigaPlayground && bash script/build_and_run.sh
 
 # Local model server
-cd Amiga/aMiLa/fine_tuning && uv sync && uv run python serve_playground.py --port 1234
+cd fine_tuning && uv sync && uv run python serve_playground.py --port 1234
 ```

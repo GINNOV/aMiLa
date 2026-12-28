@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Bootstrap an aMiLa worktree: Swift playground + fine_tuning (uv).
 #
-# From a littlethings worktree root:
-#   bash Amiga/aMiLa/scripts/setup-worktree.sh
-# From Amiga/aMiLa:
+# From an aMiLa worktree root:
 #   bash scripts/setup-worktree.sh
 #
 # Env:
@@ -22,11 +20,15 @@ AMILA_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 PRIMARY="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 
-# Resolve aMiLa path on primary (same relative path under monorepo)
-REL_AMILA="${AMILA_ROOT#"$REPO_ROOT"/}"
-PRIMARY_AMILA="$PRIMARY/$REL_AMILA"
-if [[ ! -d "$PRIMARY_AMILA" ]]; then
+# Resolve aMiLa path on primary checkout
+if [[ "$AMILA_ROOT" == "$REPO_ROOT" ]]; then
   PRIMARY_AMILA="$PRIMARY"
+else
+  REL_AMILA="${AMILA_ROOT#"$REPO_ROOT"/}"
+  PRIMARY_AMILA="$PRIMARY/$REL_AMILA"
+  if [[ ! -d "$PRIMARY_AMILA" ]]; then
+    PRIMARY_AMILA="$PRIMARY"
+  fi
 fi
 
 echo "==> aMiLa root: $AMILA_ROOT"
@@ -106,7 +108,6 @@ fi
 
 echo ""
 echo "aMiLa worktree ready."
-echo "  Playground:  open Amiga/aMiLa/AmigaPlayground/AmigaPlayground.xcodeproj"
-echo "  Or build:    cd Amiga/aMiLa/AmigaPlayground && bash script/build_and_run.sh"
-echo "  Fine-tune:   cd Amiga/aMiLa/fine_tuning && uv run python serve_playground.py --port 1234"
+echo "  Playground:  https://github.com/GINNOV/AmigaPlayground (companion repo)"
+echo "  Fine-tune:   cd fine_tuning && uv run python serve_playground.py --port 1234"
 echo "  Note: only one process can bind port 1234 across worktrees."

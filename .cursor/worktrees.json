@@ -1,5 +1,5 @@
 {
   "setup-worktree": [
-    "bash Amiga/aMiLa/scripts/setup-worktree.sh"
+    "bash scripts/setup-worktree.sh"
   ]
 }

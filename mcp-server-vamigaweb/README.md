@@ -62,7 +62,7 @@ The server registers the following schema-defined tools:
 ### Setup steps:
 1. Navigate to the MCP server directory:
    ```bash
-   cd /Users/megov/code/GitHub/littlethings/Amiga/aMiLa/mcp-server-vamigaweb
+   cd /path/to/aMiLa/mcp-server-vamigaweb
    ```
 2. Install the standard dependencies (Playwright, MCP SDK, TypeScript compiler):
    ```bash
@@ -98,7 +98,7 @@ Append the following configuration entry to the `mcpServers` object:
     "vamigaweb-testing": {
       "command": "node",
       "args": [
-        "/Users/megov/code/GitHub/littlethings/Amiga/aMiLa/mcp-server-vamigaweb/build/index.js"
+        "/path/to/aMiLa/mcp-server-vamigaweb/build/index.js"
       ]
     }
   }
@@ -111,7 +111,7 @@ Append the following configuration entry to the `mcpServers` object:
 3. Fill in the parameters:
    * **Name:** `vAmigaWeb-Emulator`
    * **Type:** `command`
-   * **Command:** `node /Users/megov/code/GitHub/littlethings/Amiga/aMiLa/mcp-server-vamigaweb/build/index.js`
+   * **Command:** `node /path/to/aMiLa/mcp-server-vamigaweb/build/index.js`
 4. Click **Save** and verify the status bulb lights up green.
 
 ### 3. Roo Code (VS Code Extension)
@@ -123,7 +123,7 @@ Open your Roo Code MCP configuration directory and add this block inside your `m
     "vamigaweb-testing": {
       "command": "node",
       "args": [
-        "/Users/megov/code/GitHub/littlethings/Amiga/aMiLa/mcp-server-vamigaweb/build/index.js"
+        "/path/to/aMiLa/mcp-server-vamigaweb/build/index.js"
       ],
       "disabled": false
     }

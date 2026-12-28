@@ -72,8 +72,9 @@ model-index:
 [![License](https://img.shields.io/badge/license-Apache%202.0-lightgrey?style=for-the-badge)](https://www.apache.org/licenses/LICENSE-2.0)
 
 [Amiga Playground app](https://ginnov.github.io/littlethings/amiga/index.html) ·
-[Source](https://github.com/GINNOV/littlethings/tree/master/Amiga/aMiLa) ·
-[Issues](https://github.com/GINNOV/littlethings/issues)
+[Source](https://github.com/GINNOV/aMiLa) ·
+[Playground Repo](https://github.com/GINNOV/AmigaPlayground) ·
+[Issues](https://github.com/GINNOV/aMiLa/issues)
 
 <img src="assets/banner.jpg" alt="Amiga Playground ASM — Boing Ball over copper bars" width="100%" />
 
@@ -584,7 +585,7 @@ ladders are separate ambition layers in Amiga Playground.
 | Resource | What you’ll find |
 |----------|------------------|
 | [Amiga Playground on the site](https://ginnov.github.io/littlethings/amiga/index.html) | Product context, install path |
-| [`GINNOV/littlethings` → `Amiga/aMiLa`](https://github.com/GINNOV/littlethings/tree/master/Amiga/aMiLa) | App + fine_tuning runtime + dataset notes |
+| [`GINNOV/aMiLa`](https://github.com/GINNOV/aMiLa) | fine_tuning runtime + dataset notes (companion app: [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground)) |
 | `Dataset/corpus3/catalog/training-policy.md` | Inclusion / exclusion rules in full |
 | `Dataset/corpus3/catalog/projects.tsv` | Per-project tier & category |
 | `fine_tuning/tools/minimal_sealed_asm.py` | The actual scoreboard |
