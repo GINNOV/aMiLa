@@ -1,22 +1,35 @@
 # aMiLa
 
-Open-source Commodore Amiga 68k AI fine-tuning pipeline, `vasm`-verified ASM/C dataset corpus, and `vAmigaWeb` MCP server — companion to [AmigaPlayground](https://github.com/GINNOV/AmigaPlayground).
+Apple Silicon MLX serving runtime, `vasm` compile-gate harness, Amiga C/ASM source corpus, and `vAmigaWeb` MCP server — companion to [AmigaPlayground](https://github.com/GINNOV/AmigaPlayground).
 
-[![Amiga Playground IDE](https://img.shields.io/badge/IDE-AmigaPlayground-2ea043?style=for-the-badge)](https://github.com/GINNOV/AmigaPlayground) [![Hugging Face Model](https://img.shields.io/badge/Model-Hugging%20Face-ff6b35?style=for-the-badge)](https://huggingface.co/bmove/amiga-playground-asm) [![ginnov.github.io](https://img.shields.io/badge/Website-ginnov.github.io-6e40c9?style=for-the-badge)](https://ginnov.github.io)
+[![Latest Release](https://img.shields.io/github/v/release/GINNOV/aMiLa?label=Release&style=for-the-badge&color=2ea043)](https://github.com/GINNOV/aMiLa/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/GINNOV/aMiLa/ci.yml?branch=master&label=CI&style=for-the-badge)](https://github.com/GINNOV/aMiLa/actions/workflows/ci.yml) [![Amiga Playground IDE](https://img.shields.io/badge/IDE-AmigaPlayground-0969da?style=for-the-badge)](https://github.com/GINNOV/AmigaPlayground) [![Hugging Face Model](https://img.shields.io/badge/Model-Hugging%20Face-ff6b35?style=for-the-badge)](https://huggingface.co/bmove/amiga-playground-asm) [![ginnov.github.io](https://img.shields.io/badge/Website-ginnov.github.io-6e40c9?style=for-the-badge)](https://ginnov.github.io)
+
+![aMiLa — Amiga Playground ASM](fine_tuning/huggingface/assets/banner.jpg)
 
 ## What's Inside
 
-- **`fine_tuning/`** — Apple Silicon MLX serving runtime, model downloader, and evaluation harness.
-- **`Dataset/`** — Curated, `vasm`-verified Amiga 68k assembly and C training corpus.
-- **`mcp-server-vamigaweb/`** — MCP server connecting coding agents to the `vAmigaWeb` emulator.
-- **`code_assets/` & `scripts/`** — Shared helper scripts, reference sources, and verification tooling.
+- **[`fine_tuning/`](fine_tuning/README.md)** — Apple Silicon MLX serving runtime (`serve_playground.py`), model downloader/deployer (`download_model.sh`, `deploy.sh`), and `vasm` compile-gate evaluation harness (`tools/minimal_sealed_asm.py`).
+- **[`Dataset/`](Dataset/corpus3/README.md)** — Corpus fetcher (`corpus1/fetch_amiga_corpus.py`) plus raw and catalogued third-party Amiga C/ASM source corpora (`corpus2/`, `corpus3/`).
+- **[`mcp-server-vamigaweb/`](mcp-server-vamigaweb/README.md)** — Playwright MCP server connecting coding agents to the `vAmigaWeb` emulator.
+- **`code_assets/` & `scripts/`** — Sample Amiga media assets (`.mod`, `.iff`, `.gif`, `.png`) and the worktree bootstrap script ([`scripts/setup-worktree.sh`](scripts/setup-worktree.sh)).
+
+## Quick Start
+
+```bash
+# Local MLX model server on Apple Silicon (port 1234, model id: amiga-playground-asm)
+cd fine_tuning && uv sync && ./download_model.sh && ./deploy.sh
+
+# Run Python & MCP server tests
+cd fine_tuning && uv run pytest -v
+cd mcp-server-vamigaweb && npm ci && npm test
+```
 
 ## Want to run or tweak it yourself?
 
 Give this to your coding agent to set up `aMiLa` locally if you want to massage the code yourself:
 
 ```text
-Clone https://github.com/GINNOV/aMiLa, inspect AGENTS.md, fine_tuning/, Dataset/, and mcp-server-vamigaweb/, set up the local environment on Apple Silicon, and let me know when it's ready to work on.
+Clone https://github.com/GINNOV/aMiLa, inspect AGENTS.md, fine_tuning/, Dataset/, and mcp-server-vamigaweb/, run bash scripts/setup-worktree.sh on Apple Silicon, verify with cd fine_tuning && uv run pytest -v and cd mcp-server-vamigaweb && npm test, and let me know when it's ready to work on.
 ```
 
 ## More in the Amiga Suite
@@ -38,4 +51,5 @@ Part of the open-source Amiga tools collection at [ginnov.github.io](https://gin
 
 ## Links & License
 
-- [AmigaPlayground](https://github.com/GINNOV/AmigaPlayground) · [Hugging Face Model](https://huggingface.co/bmove/amiga-playground-asm) · [status_repo.md](status_repo.md) · [LICENSE](LICENSE)
+- [AmigaPlayground](https://github.com/GINNOV/AmigaPlayground) · [Hugging Face Model](https://huggingface.co/bmove/amiga-playground-asm) · [Releases](https://github.com/GINNOV/aMiLa/releases/latest) · [status_repo.md](status_repo.md) · [LICENSE](LICENSE)
+- License: Repository code is [MIT](LICENSE); the Hugging Face adapter card and packaging are Apache-2.0; vendored third-party sources under `Dataset/` retain their respective upstream licenses.
