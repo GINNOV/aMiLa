@@ -20,8 +20,20 @@ CANONICAL_ID = "amiga-playground-asm"
 def _install_patches() -> None:
     from mlx_lm import server as mlx_server
 
-    original_init = mlx_server.ModelProvider.__init__
-    original_load = mlx_server.ModelProvider.load
+    provider_cls = getattr(mlx_server, "ModelProvider", None)
+    if provider_cls is None:
+        raise RuntimeError(
+            "Incompatible mlx-lm version: mlx_lm.server.ModelProvider not found "
+            "(expected mlx-lm>=0.20.0,<0.35.0)."
+        )
+    for attr in ("__init__", "load", "load_default"):
+        if not hasattr(provider_cls, attr):
+            raise RuntimeError(
+                f"Incompatible mlx-lm version: ModelProvider.{attr} not found "
+                "(expected mlx-lm>=0.20.0,<0.35.0)."
+            )
+
+    original_init = provider_cls.__init__
 
     def patched_init(self, cli_args, *args, **kwargs):
         original_init(self, cli_args, *args, **kwargs)
@@ -77,26 +89,62 @@ def _install_patches() -> None:
     mlx_server.ModelProvider.load_default = patched_load_default
 
 
+def prepare_argv(
+    argv: list[str],
+    default_base: Path = DEFAULT_BASE,
+    default_adapter: Path = DEFAULT_ADAPTER,
+) -> tuple[list[str], str | None, str | None, bool]:
+    """Normalize CLI flags, apply defaults, and resolve model/adapter paths before chdir."""
+    args = list(argv)
+    if "-h" in args or "--help" in args:
+        return args, None, None, True
+
+    def find_flag(name: str) -> tuple[int | None, str | None, bool]:
+        prefix = f"{name}="
+        for idx, token in enumerate(args):
+            if token == name:
+                val = args[idx + 1] if idx + 1 < len(args) else None
+                return idx, val, False
+            if token.startswith(prefix):
+                return idx, token[len(prefix) :], True
+        return None, None, False
+
+    def ensure_default(name: str, default_value: str) -> None:
+        idx, _, _ = find_flag(name)
+        if idx is None:
+            args[0:0] = [name, default_value]
+
+    ensure_default("--model", str(default_base))
+    ensure_default("--adapter-path", str(default_adapter))
+    ensure_default("--port", "1234")
+    ensure_default("--host", "127.0.0.1")
+
+    def resolve_path_flag(name: str) -> str | None:
+        idx, val, is_eq = find_flag(name)
+        if idx is None or val is None:
+            return None
+        resolved = str(Path(val).expanduser().resolve())
+        if is_eq:
+            args[idx] = f"{name}={resolved}"
+        elif idx + 1 < len(args):
+            args[idx + 1] = resolved
+        return resolved
+
+    model = resolve_path_flag("--model")
+    adapter = resolve_path_flag("--adapter-path")
+    return args, model, adapter, False
+
+
 def main(argv: list[str] | None = None) -> None:
-    argv = list(sys.argv[1:] if argv is None else argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    argv, model, adapter, is_help = prepare_argv(raw_argv)
 
-    # Defaults for Playground layout when flags omitted.
-    if "--model" not in argv:
-        argv = ["--model", str(DEFAULT_BASE), *argv]
-    if "--adapter-path" not in argv:
-        argv = ["--adapter-path", str(DEFAULT_ADAPTER), *argv]
-    if "--port" not in argv:
-        argv = ["--port", "1234", *argv]
-    if "--host" not in argv:
-        argv = ["--host", "127.0.0.1", *argv]
+    if is_help:
+        sys.argv = [sys.argv[0], *argv]
+        from mlx_lm.server import main as mlx_main
 
-    model = None
-    adapter = None
-    for i, a in enumerate(argv):
-        if a == "--model" and i + 1 < len(argv):
-            model = argv[i + 1]
-        if a == "--adapter-path" and i + 1 < len(argv):
-            adapter = argv[i + 1]
+        mlx_main()
+        return
 
     if not model or not Path(model).exists():
         print(

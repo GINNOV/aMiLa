@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -35,16 +36,19 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]  # aMiLa/fine_tuning
 DEFAULT_BENCHMARK = Path(__file__).resolve().parent / "fixtures" / "benchmark.json"
 DEFAULT_GATE_CONFIG = Path(__file__).resolve().parent / "fixtures" / "target-gates.json"
-DEFAULT_MODEL = Path.home() / (
-    ".cache/huggingface/hub/models--mlx-community--Qwen2.5-Coder-3B-Instruct-4bit/"
-    "snapshots/3dd939c621c08e5753d5b89f35a2642cd83b98ca"
-)
+DEFAULT_MODEL = ROOT / "runtime" / "base"
 DEFAULT_TG = (
-    Path(__file__).resolve().parents[2]
+    Path(__file__).resolve().parents[2].parent
     / "AmigaPlayground/.build/arm64-apple-macosx/debug/TargetGateCLI"
 )
 THRESHOLD = 18
-SEEDS_NOTE = "benchmark case seeds; generation temperature forced to 0"
+SEEDS_NOTE = "benchmark case seeds; greedy generations deduplicated per unique prompt by default"
+
+_SYMBOL_DEF_RE = re.compile(
+    r"^([A-Za-z_@.][\w@.]*)\s+(EQU|EQUR|FEQU|SET|REG|MACRO|RS(?:\.[BWL])?|SO(?:\.[BWL])?|FO(?:\.[BWL])?)\b(.*)$",
+    re.IGNORECASE,
+)
+_SYMBOL_ASSIGN_RE = re.compile(r"^([A-Za-z_@.][\w@.]*)\s*=(.*)$")
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -55,8 +59,8 @@ def sha256_text(text: str) -> str:
     return sha256_bytes(text.encode())
 
 
-def motorola_format(source: str) -> str:
-    """Labels at column 0; directives and instructions tab-indented."""
+def motorola_format(source: str, inject_section: bool = False) -> str:
+    """Labels and symbol/macro definitions at column 0; directives/ops tab-indented."""
     lines_out: list[str] = []
     for raw in source.splitlines():
         line = raw.rstrip()
@@ -74,18 +78,24 @@ def motorola_format(source: str) -> str:
             if rest:
                 lines_out.append(f"\t{rest}")
             continue
+        if _SYMBOL_DEF_RE.match(stripped) or _SYMBOL_ASSIGN_RE.match(stripped):
+            lines_out.append(stripped)
+            continue
         lines_out.append(f"\t{stripped}")
     body = "\n".join(lines_out).strip() + "\n"
-    if not re.search(r"(?im)^\s*section\b", body):
+    if inject_section and not re.search(r"(?im)^\s*section\b", body):
         body = "\tSECTION\tCode,CODE\n" + body
     return body
 
 
 def extract_asm(text: str) -> str:
-    m = re.search(r"```(?:asm|assembly|68000)?\s*([\s\S]*?)```", text, re.I)
+    m = re.search(r"```(?:[a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)```", text)
     if m:
         return m.group(1).strip() + "\n"
-    lines = text.splitlines()
+    m_inline = re.search(r"```(?:[a-zA-Z0-9_+-]+)[ \t]+([\s\S]*?)```", text)
+    if m_inline:
+        return m_inline.group(1).strip() + "\n"
+    lines = [line for line in text.splitlines() if not line.strip().startswith("```")]
     start = 0
     for i, line in enumerate(lines):
         if re.match(
@@ -99,19 +109,30 @@ def extract_asm(text: str) -> str:
 
 
 def vasm_fhunkexe(source_path: Path, out_path: Path) -> dict[str, Any]:
-    proc = subprocess.run(
-        [
-            "vasmm68k_mot",
-            "-m68000",
-            "-Fhunkexe",
-            "-o",
-            str(out_path),
-            str(source_path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    try:
+        proc = subprocess.run(
+            [
+                "vasmm68k_mot",
+                "-m68000",
+                "-Fhunkexe",
+                "-o",
+                str(out_path),
+                str(source_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+        return {
+            "tool": "vasmm68k_mot",
+            "outcome": "FAIL",
+            "error": str(exc),
+            "process_exit": -1,
+            "stdout": "",
+            "stderr": "",
+            "binary": None,
+        }
     ok = proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0
     return {
         "tool": "vasmm68k_mot",
@@ -130,23 +151,31 @@ def target_gate_compile(
     out_dir: Path,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(
-        [
-            str(tg),
-            "compile",
-            "--config",
-            str(config),
-            "--language",
-            "asm",
-            "--output-dir",
-            str(out_dir),
-            "--source",
-            str(source),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    try:
+        proc = subprocess.run(
+            [
+                str(tg),
+                "compile",
+                "--config",
+                str(config),
+                "--language",
+                "asm",
+                "--output-dir",
+                str(out_dir),
+                "--source",
+                str(source),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+        return {
+            "tool": "target_gate_cli",
+            "outcome": "FAIL",
+            "error": str(exc),
+            "process_exit": -1,
+        }
     try:
         payload = json.loads(proc.stdout or "{}")
     except json.JSONDecodeError:
@@ -163,16 +192,27 @@ def target_gate_compile(
     return payload
 
 
-def load_model(model_path: Path, adapter_path: Path):
+def load_model(model_path: Path, adapter_path: Path, temperature: float = 0.0):
     from mlx_lm import load
     from mlx_lm.sample_utils import make_sampler
 
     model, tokenizer = load(str(model_path), adapter_path=str(adapter_path))
-    sampler = make_sampler(temp=0.0)
+    sampler = make_sampler(temp=temperature)
     return model, tokenizer, sampler
 
 
-def generate_one(model, tokenizer, sampler, prompt: str, max_tokens: int = 512) -> str:
+def generate_one(
+    model,
+    tokenizer,
+    sampler,
+    prompt: str,
+    max_tokens: int = 2048,
+    seed: int | None = None,
+) -> str:
+    if seed is not None:
+        import mlx.core as mx
+
+        mx.random.seed(int(seed))
     from mlx_lm import generate
 
     messages = [{"role": "user", "content": prompt}]
@@ -205,13 +245,44 @@ def main() -> int:
     ap.add_argument("--output-dir", type=Path, required=True)
     ap.add_argument("--target-gate-cli", type=Path, default=DEFAULT_TG)
     ap.add_argument("--limit", type=int, default=0, help="0 = all ASM cases")
-    ap.add_argument("--max-tokens", type=int, default=512)
+    ap.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="Override per-case generation.max_new_tokens (default: from benchmark or 2048)",
+    )
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument(
+        "--inject-missing-section",
+        action="store_true",
+        help="Prepend SECTION Code,CODE when model output omits a SECTION directive",
+    )
+    ap.add_argument(
+        "--no-dedupe-greedy",
+        action="store_true",
+        help="Re-run identical prompts at temp=0 across different seeds instead of reusing cache",
+    )
     ap.add_argument(
         "--compile-backend",
         choices=("target-gate", "vasm", "both"),
         default="both",
     )
     args = ap.parse_args()
+
+    has_tg = args.target_gate_cli.is_file()
+    if args.compile_backend == "target-gate" and not has_tg:
+        print(
+            f"TargetGateCLI not found at {args.target_gate_cli}; "
+            "pass --target-gate-cli or use --compile-backend vasm",
+            file=sys.stderr,
+        )
+        return 2
+    if args.compile_backend == "both" and not has_tg:
+        print(
+            f"warning: TargetGateCLI not found at {args.target_gate_cli}; "
+            "running vasmm68k_mot once per case instead of both backends",
+            file=sys.stderr,
+        )
 
     out: Path = args.output_dir
     if out.exists() and any(out.iterdir()):
@@ -225,7 +296,8 @@ def main() -> int:
 
     bench = json.loads(args.benchmark.read_text())
     cases = [c for c in bench["cases"] if c.get("language") == "asm"]
-    if args.limit and args.limit > 0:
+    partial_run = bool(args.limit and args.limit > 0)
+    if partial_run:
         cases = cases[: args.limit]
 
     meta = {
@@ -237,23 +309,31 @@ def main() -> int:
         "adapter": str(args.adapter.resolve()),
         "model": str(args.model.resolve()),
         "case_count": len(cases),
+        "partial_run": partial_run,
         "threshold": THRESHOLD,
         "generation": {
-            "temperature": 0.0,
-            "max_tokens": args.max_tokens,
+            "temperature": args.temperature,
+            "max_tokens": args.max_tokens if args.max_tokens is not None else "per-case",
+            "dedupe_greedy": args.temperature == 0.0 and not args.no_dedupe_greedy,
             "repairs": 0,
             "first_shot_only": True,
         },
+        "inject_missing_section": args.inject_missing_section,
         "compile_backend": args.compile_backend,
         "notes": SEEDS_NOTE,
     }
     (out / "run-meta.json").write_text(json.dumps(meta, indent=2) + "\n")
 
     print(f"Loading model + adapter ({len(cases)} cases)…", flush=True)
-    model, tokenizer, sampler = load_model(args.model, args.adapter)
+    model, tokenizer, sampler = load_model(
+        args.model, args.adapter, temperature=args.temperature
+    )
     print("Loaded.", flush=True)
 
-    use_tg = args.compile_backend in ("target-gate", "both") and args.target_gate_cli.is_file()
+    use_tg = args.compile_backend in ("target-gate", "both") and has_tg
+    dedupe_greedy = args.temperature == 0.0 and not args.no_dedupe_greedy
+    greedy_cache: dict[tuple[str, int], str] = {}
+    unique_prompt_outcomes: dict[str, bool] = {}
     family_stats: dict[str, Counter[str]] = defaultdict(Counter)
     results: list[dict[str, Any]] = []
     t0 = time.time()
@@ -262,6 +342,12 @@ def main() -> int:
         case_id = case["case_id"]
         family = case["family"]
         prompt = case["prompt"]
+        seed = case.get("generation", {}).get("seed")
+        case_max_tokens = (
+            args.max_tokens
+            if args.max_tokens is not None
+            else int(case.get("generation", {}).get("max_new_tokens", 2048))
+        )
         # encourage format that sealed VASM accepts
         prompt_fmt = (
             prompt
@@ -269,17 +355,35 @@ def main() -> int:
             "Put SECTION, XDEF, and instructions with a leading tab. "
             "Labels end with colon at column 0. No prose."
         )
-        print(f"[{i}/{len(cases)}] {case_id}", flush=True)
-        try:
-            gen_text = generate_one(
-                model, tokenizer, sampler, prompt_fmt, max_tokens=args.max_tokens
-            )
-        except Exception as exc:  # noqa: BLE001 — harness must not die mid-run
-            gen_text = f"; GENERATION_ERROR: {exc}\n"
+        cache_key = (prompt_fmt, case_max_tokens)
+        cached_greedy_reuse = dedupe_greedy and cache_key in greedy_cache
+        print(
+            f"[{i}/{len(cases)}] {case_id}"
+            + (" (cached greedy)" if cached_greedy_reuse else ""),
+            flush=True,
+        )
+        if cached_greedy_reuse:
+            gen_text = greedy_cache[cache_key]
+        else:
+            try:
+                gen_text = generate_one(
+                    model,
+                    tokenizer,
+                    sampler,
+                    prompt_fmt,
+                    max_tokens=case_max_tokens,
+                    seed=seed,
+                )
+            except Exception as exc:  # noqa: BLE001 — harness must not die mid-run
+                gen_text = f"; GENERATION_ERROR: {exc}\n"
+            if dedupe_greedy:
+                greedy_cache[cache_key] = gen_text
 
         raw_path = out / "raw" / f"{case_id}.txt"
         raw_path.write_text(gen_text)
-        asm = motorola_format(extract_asm(gen_text))
+        asm = motorola_format(
+            extract_asm(gen_text), inject_section=args.inject_missing_section
+        )
         src_path = out / "source" / f"{case_id}.s"
         src_path.write_text(asm)
 
@@ -293,25 +397,31 @@ def main() -> int:
                 src_path.resolve(),
                 compile_dir.resolve(),
             )
+            if args.compile_backend == "both":
+                compile_result["vasm_direct"] = vasm_fhunkexe(
+                    src_path, compile_dir / "program.vasm.hunk"
+                )
         else:
             compile_result = vasm_fhunkexe(src_path, compile_dir / "program.hunk")
-
-        # Optional dual check
-        if args.compile_backend == "both":
-            vasm_res = vasm_fhunkexe(src_path, compile_dir / "program.vasm.hunk")
-            compile_result["vasm_direct"] = vasm_res
 
         outcome = str(compile_result.get("outcome", "FAIL")).upper()
         passed = outcome == "PASS"
         family_stats[family]["total"] += 1
         family_stats[family]["passed" if passed else "failed"] += 1
+        prompt_sha = sha256_text(prompt_fmt)
+        unique_prompt_outcomes[prompt_sha] = (
+            unique_prompt_outcomes.get(prompt_sha, True) and passed
+        )
 
         case_rec = {
             "case_id": case_id,
             "family": family,
-            "seed": case.get("generation", {}).get("seed"),
+            "seed": seed,
             "variant_index": case.get("variant_index"),
-            "prompt_sha256": sha256_text(prompt),
+            "max_tokens": case_max_tokens,
+            "cached_greedy_reuse": cached_greedy_reuse,
+            "benchmark_prompt_sha256": sha256_text(prompt),
+            "prompt_sha256": prompt_sha,
             "raw_sha256": sha256_bytes(gen_text.encode()),
             "source_sha256": sha256_bytes(asm.encode()),
             "compile_outcome": outcome,
@@ -328,7 +438,10 @@ def main() -> int:
         total = stats["total"]
         passed = stats["passed"]
         failed = stats["failed"]
-        threshold_met = passed >= THRESHOLD
+        family_threshold = (
+            math.ceil(total * THRESHOLD / 20) if total < 20 else THRESHOLD
+        )
+        threshold_met = passed >= family_threshold
         critical_veto = passed == 0  # zero-pass family is a hard fail signal
         families.append(
             {
@@ -337,6 +450,7 @@ def main() -> int:
                 "passed": passed,
                 "failed": failed,
                 "blocked": 0,
+                "threshold": family_threshold,
                 "threshold_met": threshold_met,
                 "critical_veto": critical_veto,
             }
@@ -346,14 +460,19 @@ def main() -> int:
         if critical_veto:
             causes.append(f"critical_veto:{family}")
 
-    eligible = all(f["threshold_met"] and not f["critical_veto"] for f in families) and bool(
-        families
+    eligible = (
+        not partial_run
+        and all(f["threshold_met"] and not f["critical_veto"] for f in families)
+        and bool(families)
     )
+    unique_prompt_count = len(unique_prompt_outcomes)
+    unique_pass_count = sum(1 for ok in unique_prompt_outcomes.values() if ok)
     report = {
         "schema_version": 1,
         "harness": "minimal_sealed_asm",
         "finished_utc": datetime.now(timezone.utc).isoformat(),
         "elapsed_seconds": round(time.time() - t0, 1),
+        "partial_run": partial_run,
         "eligible": eligible,
         "threshold": THRESHOLD,
         "families": families,
@@ -361,6 +480,8 @@ def main() -> int:
         "case_count": len(results),
         "pass_count": sum(1 for r in results if r["compile_outcome"] == "PASS"),
         "fail_count": sum(1 for r in results if r["compile_outcome"] != "PASS"),
+        "unique_prompt_count": unique_prompt_count,
+        "unique_pass_count": unique_pass_count,
         "adapter": str(args.adapter.resolve()),
         "adapter_sha256": sha256_bytes(
             (args.adapter / "adapters.safetensors").read_bytes()
@@ -375,24 +496,42 @@ def main() -> int:
         "# Minimal sealed ASM scoreboard",
         "",
         f"**Eligible:** `{eligible}`",
+        f"**Partial run:** `{partial_run}`",
         f"**Pass/Fail:** {report['pass_count']}/{report['case_count']}",
+        f"**Unique prompts passed:** {unique_pass_count}/{unique_prompt_count}",
         f"**Adapter:** `{report.get('adapter_sha256')}`",
         f"**Elapsed:** {report['elapsed_seconds']}s",
         "",
-        "| Family | Pass | Fail | 18/20 |",
-        "|--------|-----:|-----:|------:|",
+        "| Family | Pass | Fail | Threshold | Met |",
+        "|--------|-----:|-----:|----------:|----:|",
     ]
     for f in families:
         lines.append(
             f"| {f['family']} | {f['passed']} | {f['failed']} | "
-            f"{'YES' if f['threshold_met'] else 'NO'} |"
+            f"{f['threshold']}/{f['total']} | {'YES' if f['threshold_met'] else 'NO'} |"
         )
     lines.append("")
     (out / "scoreboard.md").write_text("\n".join(lines) + "\n")
 
-    print(json.dumps({k: report[k] for k in ("eligible", "pass_count", "fail_count", "families")}, indent=2))
+    print(
+        json.dumps(
+            {
+                k: report[k]
+                for k in (
+                    "eligible",
+                    "partial_run",
+                    "pass_count",
+                    "fail_count",
+                    "unique_prompt_count",
+                    "unique_pass_count",
+                    "families",
+                )
+            },
+            indent=2,
+        )
+    )
     print(f"Wrote {out / 'scoreboard.md'}")
-    return 0 if eligible else 1
+    return 0 if (eligible or (partial_run and all(f["threshold_met"] for f in families))) else 1
 
 
 if __name__ == "__main__":

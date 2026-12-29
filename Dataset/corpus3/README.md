@@ -1,6 +1,6 @@
 # Amiga Sources Index
 
-`aMiLa/amiga_sources/` is the Amiga source corpus used by the aMiLa work. It
+`Dataset/corpus3/` is the Amiga source corpus used by the aMiLa work. It
 contains Amiga-related source drops, examples,
 ports, tools, libraries, and toolchains. It is not one build tree, and many
 folders preserve upstream layouts.
@@ -10,10 +10,10 @@ the directory blindly:
 
 | File | Purpose |
 | --- | --- |
-| `_catalog/projects.tsv` | Machine-readable project inventory with category, status, and training tier. |
-| `_catalog/reorganization-map.tsv` | Proposed future `git mv` layout, without moving files yet. |
-| `_catalog/training-policy.md` | Inclusion, sampling, and exclusion rules for LLM data preparation. |
-| `_catalog/README.md` | Category definitions and target folder taxonomy. |
+| `catalog/projects.tsv` | Machine-readable project inventory with category, status, and training tier. |
+| `catalog/reorganization-map.tsv` | Proposed future `git mv` layout, without moving files yet. |
+| `catalog/training-policy.md` | Inclusion, sampling, and exclusion rules for LLM data preparation. |
+| `catalog/README.md` | Category definitions and target folder taxonomy. |
 
 ## Recommended Training Order
 
@@ -57,7 +57,7 @@ the directory blindly:
 ## Non-Destructive Reorganization
 
 The current folder names are preserved for now. Physical moves should happen in
-a separate pass using `_catalog/reorganization-map.tsv`, because many imported
+a separate pass using `catalog/reorganization-map.tsv`, because many imported
 projects may contain relative paths, README links, build scripts, or upstream
 history that assume the current layout.
 

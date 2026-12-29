@@ -35,21 +35,34 @@ The server registers the following schema-defined tools:
    * Description: Captures the current output of the Amiga emulator canvas.
    * Arguments:
      * `sessionId` (string, required): The active session identifier.
-   * Returns: A base64-encoded PNG image string that multimodal vision LLMs can interpret.
+   * Returns: An MCP `image` content block (`mimeType: "image/png"`, base64 `data`) that multimodal vision LLMs can interpret natively.
 
-3. **`send_input`**
+3. **`get_console_logs`**
+   * Description: Returns recent browser console logs captured from the emulator session (ring buffer capped at 500 entries).
+   * Arguments:
+     * `sessionId` (string, required): The active session identifier.
+     * `clear` (boolean, optional): Clear the log buffer after reading.
+   * Returns: JSON object with `sessionId`, `count`, and `logs`.
+
+4. **`send_input`**
    * Description: Simulates keyboard keypresses or joystick events in the emulator.
    * Arguments:
      * `sessionId` (string, required): The active session identifier.
      * `key` (string, required): The keyboard character or layout key (e.g. `"Space"`, `"ArrowDown"`, `"Enter"`).
-     * `durationMs` (number, optional): How long to hold the key in milliseconds. Defaults to `100`.
+     * `durationMs` (number, optional): How long to hold the key in milliseconds (`0`–`10000`). Defaults to `100`.
    * Returns: Success status.
 
-4. **`close_session`**
+5. **`close_session`**
    * Description: Closes the Chromium browser instance and frees up memory.
    * Arguments:
      * `sessionId` (string, required): The active session identifier.
    * Returns: Success status.
+
+### Security Configuration
+
+* `launch_emulator` accepts only regular `.adf` files up to 2 MB (covering DD and HD floppy images).
+* Set `VAMIGA_ALLOWED_DIR` in the MCP server environment to restrict `adfPath` reads (after symlink resolution) to a specific directory.
+* Browser contexts are created without clipboard permissions, and active sessions are cleaned up on `SIGINT`, `SIGTERM`, and transport close.
 
 ---
 

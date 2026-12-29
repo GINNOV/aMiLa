@@ -5,16 +5,33 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { chromium, Browser, Page } from "playwright";
+import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
+import {
+  clampDurationMs,
+  LogBuffer,
+  requireString,
+  validateAdfPath,
+} from "./helpers.js";
 
 interface Session {
   browser: Browser;
   page: Page;
-  logs: string[];
+  logs: LogBuffer;
 }
 
 const sessions = new Map<string, Session>();
+
+async function closeAllSessions(): Promise<void> {
+  const active = [...sessions.entries()];
+  sessions.clear();
+  await Promise.allSettled(
+    active.map(async ([, session]) => {
+      await session.browser.close().catch(() => {});
+    })
+  );
+}
 
 // Create the MCP Server
 const server = new Server(
@@ -41,7 +58,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {
             adfPath: {
               type: "string",
-              description: "Absolute path to the local ADF floppy disk image.",
+              description: "Absolute path to the local .adf floppy disk image.",
             },
             headful: {
               type: "boolean",
@@ -63,6 +80,21 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
+        name: "get_console_logs",
+        description: "Return recent browser console logs captured from the emulator session.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string" },
+            clear: {
+              type: "boolean",
+              description: "Clear the log buffer after reading.",
+            },
+          },
+          required: ["sessionId"],
+        },
+      },
+      {
         name: "send_input",
         description: "Simulate keyboard keypresses or joystick triggers in the emulator.",
         inputSchema: {
@@ -70,7 +102,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {
             sessionId: { type: "string" },
             key: { type: "string", description: "e.g., 'Space', 'ArrowDown', 'Enter'" },
-            durationMs: { type: "number", description: "How long to hold the key in milliseconds." }
+            durationMs: {
+              type: "number",
+              description: "How long to hold the key in milliseconds (0-10000).",
+            },
           },
           required: ["sessionId", "key"],
         },
@@ -97,93 +132,98 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     switch (name) {
       case "launch_emulator": {
-        const adfPath = args?.adfPath as string;
-        const headful = !!args?.headful;
-
-        if (!fs.existsSync(adfPath)) {
-          throw new Error(`ADF file not found at path: ${adfPath}`);
-        }
-
-        const sessionId = `amiga_${Date.now()}`;
-        const browser = await chromium.launch({ headless: !headful });
-        const context = await browser.newContext({
-          permissions: ["clipboard-read", "clipboard-write"],
-        });
-        const page = await context.newPage();
-
-        const logs: string[] = [];
-        page.on("console", (msg) => logs.push(`[Console] ${msg.type()}: ${msg.text()}`));
-
-        // 1. Navigate to vAmigaWeb
-        await page.goto("https://vamigaweb.github.io/");
-
-        // Wait for WebAssembly emulator load
-        await page.waitForSelector("#canvas", { timeout: 15000 });
-
-        // 2. Perform File Drop Simulation in Page Context
-        const buffer = fs.readFileSync(adfPath);
-        const fileName = path.basename(adfPath);
-
-        // Read the local file as base64 and feed it directly to the drag-and-drop listener
-        const base64File = buffer.toString("base64");
-
-        await page.evaluate(
-          async ({ base64, name }) => {
-            const res = await fetch(`data:application/octet-stream;base64,${base64}`);
-            const blob = await res.blob();
-            const file = new File([blob], name, { type: "application/octet-stream" });
-
-            // Create custom drag-and-drop events directly targeting the dropsheet layer
-            const target = document.querySelector("#canvas") || document.body;
-            
-            const dataTransfer = new DataTransfer();
-            dataTransfer.items.add(file);
-
-            const dragOverEvent = new DragEvent("dragover", {
-              bubbles: true,
-              cancelable: true,
-              dataTransfer,
-            });
-            const dropEvent = new DragEvent("drop", {
-              bubbles: true,
-              cancelable: true,
-              dataTransfer,
-            });
-
-            target.dispatchEvent(dragOverEvent);
-            target.dispatchEvent(dropEvent);
-          },
-          { base64: base64File, name: fileName }
+        const adfPath = validateAdfPath(
+          args?.adfPath,
+          process.env.VAMIGA_ALLOWED_DIR
         );
+        const headful = Boolean(args?.headful);
 
-        sessions.set(sessionId, { browser, page, logs });
+        const sessionId = `amiga_${crypto.randomUUID()}`;
+        const browser = await chromium.launch({ headless: !headful });
+        try {
+          const context = await browser.newContext();
+          const page = await context.newPage();
 
-        // Give the emulator 3 seconds to spin up and load the bootblock
-        await page.waitForTimeout(3000);
+          const logs = new LogBuffer(500);
+          page.on("console", (msg) =>
+            logs.push(`[Console] ${msg.type()}: ${msg.text()}`)
+          );
 
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                status: "success",
-                sessionId,
-                message: `Amiga booted successfully with disk: ${fileName}`,
-              }),
+          // 1. Navigate to vAmigaWeb
+          await page.goto("https://vamigaweb.github.io/");
+
+          // Wait for WebAssembly emulator load
+          await page.waitForSelector("#canvas", { timeout: 15000 });
+
+          // 2. Perform File Drop Simulation in Page Context
+          const buffer = fs.readFileSync(adfPath);
+          const fileName = path.basename(adfPath);
+          const base64File = buffer.toString("base64");
+
+          await page.evaluate(
+            async ({ base64, fileName: dropName }) => {
+              const res = await fetch(
+                `data:application/octet-stream;base64,${base64}`
+              );
+              const blob = await res.blob();
+              const file = new File([blob], dropName, {
+                type: "application/octet-stream",
+              });
+
+              const target = document.querySelector("#canvas") || document.body;
+              const dataTransfer = new DataTransfer();
+              dataTransfer.items.add(file);
+
+              target.dispatchEvent(
+                new DragEvent("dragover", {
+                  bubbles: true,
+                  cancelable: true,
+                  dataTransfer,
+                })
+              );
+              target.dispatchEvent(
+                new DragEvent("drop", {
+                  bubbles: true,
+                  cancelable: true,
+                  dataTransfer,
+                })
+              );
             },
-          ],
-        };
+            { base64: base64File, fileName }
+          );
+
+          sessions.set(sessionId, { browser, page, logs });
+
+          // Give the emulator 3 seconds to spin up and load the bootblock
+          await page.waitForTimeout(3000);
+
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  status: "success",
+                  sessionId,
+                  message: `Amiga booted successfully with disk: ${fileName}`,
+                }),
+              },
+            ],
+          };
+        } catch (err) {
+          sessions.delete(sessionId);
+          await browser.close().catch(() => {});
+          throw err;
+        }
       }
 
       case "take_screenshot": {
-        const sessionId = args?.sessionId as string;
+        const sessionId = requireString(args?.sessionId, "sessionId");
         const session = sessions.get(sessionId);
 
         if (!session) {
           throw new Error(`Active session not found for ID: ${sessionId}`);
         }
 
-        // Take a screenshot of the Canvas target specifically
         const canvas = await session.page.$("#canvas");
         const target = canvas || session.page;
         const screenshotBuffer = await target.screenshot({ type: "png" });
@@ -191,28 +231,61 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return {
           content: [
             {
+              type: "image",
+              data: screenshotBuffer.toString("base64"),
+              mimeType: "image/png",
+            },
+          ],
+        };
+      }
+
+      case "get_console_logs": {
+        const sessionId = requireString(args?.sessionId, "sessionId");
+        const clear = Boolean(args?.clear);
+        const session = sessions.get(sessionId);
+
+        if (!session) {
+          throw new Error(`Active session not found for ID: ${sessionId}`);
+        }
+
+        const entries = session.logs.list();
+        if (clear) {
+          session.logs.clear();
+        }
+
+        return {
+          content: [
+            {
               type: "text",
-              text: `data:image/png;base64,${screenshotBuffer.toString("base64")}`,
+              text: JSON.stringify({ sessionId, count: entries.length, logs: entries }),
             },
           ],
         };
       }
 
       case "send_input": {
-        const sessionId = args?.sessionId as string;
-        const key = args?.key as string;
-        const duration = (args?.durationMs as number) || 100;
+        const sessionId = requireString(args?.sessionId, "sessionId");
+        const key = requireString(args?.key, "key");
+        const duration = clampDurationMs(args?.durationMs);
 
         const session = sessions.get(sessionId);
         if (!session) {
           throw new Error(`Active session not found for ID: ${sessionId}`);
         }
 
-        // Target the canvas element for keystrokes
-        await session.page.focus("#canvas");
+        // Target the canvas element for keystrokes (click fallback if not focusable)
+        try {
+          await session.page.focus("#canvas");
+        } catch {
+          await session.page.click("#canvas");
+        }
+
         await session.page.keyboard.down(key);
-        await session.page.waitForTimeout(duration);
-        await session.page.keyboard.up(key);
+        try {
+          await session.page.waitForTimeout(duration);
+        } finally {
+          await session.page.keyboard.up(key).catch(() => {});
+        }
 
         return {
           content: [{ type: "text", text: `Sent key press: ${key} for ${duration}ms` }],
@@ -220,15 +293,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "close_session": {
-        const sessionId = args?.sessionId as string;
+        const sessionId = requireString(args?.sessionId, "sessionId");
         const session = sessions.get(sessionId);
 
         if (!session) {
           throw new Error(`Active session not found for ID: ${sessionId}`);
         }
 
-        await session.browser.close();
-        sessions.delete(sessionId);
+        try {
+          await session.browser.close();
+        } finally {
+          sessions.delete(sessionId);
+        }
 
         return {
           content: [{ type: "text", text: `Session ${sessionId} closed successfully.` }],
@@ -238,13 +314,24 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       default:
         throw new Error(`Unsupported tool: ${name}`);
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
     return {
       isError: true,
-      content: [{ type: "text", text: error.message || "Unknown error" }],
+      content: [{ type: "text", text: message || "Unknown error" }],
     };
   }
 });
+
+server.onclose = () => {
+  void closeAllSessions();
+};
+
+const handleShutdown = () => {
+  void closeAllSessions().finally(() => process.exit(0));
+};
+process.on("SIGINT", handleShutdown);
+process.on("SIGTERM", handleShutdown);
 
 // Setup Stdio Transport connection
 const transport = new StdioServerTransport();

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  python-and-shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python test dependencies
+        run: pip install pytest requests
+
+      - name: Syntax check Python and shell scripts
+        run: |
+          python3 -m py_compile \
+            fine_tuning/serve_playground.py \
+            fine_tuning/tools/minimal_sealed_asm.py \
+            Dataset/corpus1/fetch_amiga_corpus.py
+          bash -n \
+            scripts/setup-worktree.sh \
+            fine_tuning/deploy.sh \
+            fine_tuning/download_model.sh
+
+      - name: Run Python unit tests
+        run: pytest -v fine_tuning/tests
+
+  mcp-server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-server-vamigaweb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mcp-server-vamigaweb/package-lock.json
+
+      - name: Install dependencies and run tests
+        run: npm ci && npm test

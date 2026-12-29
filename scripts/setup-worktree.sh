@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Bootstrap an aMiLa worktree: Swift playground + fine_tuning (uv).
+# Bootstrap an aMiLa worktree: fine_tuning (uv) + mcp-server-vamigaweb (npm).
 #
 # From an aMiLa worktree root:
 #   bash scripts/setup-worktree.sh
 #
 # Env:
-#   SKIP_INSTALL=1     skip uv sync / swift package resolve
+#   SKIP_INSTALL=1     skip uv sync / npm ci
 #   DOWNLOAD_MODEL=1   run fine_tuning/download_model.sh (large)
 #   COPY_RUNTIME=1     copy primary runtime/base+adapter if present (large)
 set -euo pipefail
@@ -54,10 +54,6 @@ done
 copy_if_missing "$PRIMARY_AMILA/fine_tuning/.env" "$AMILA_ROOT/fine_tuning/.env"
 copy_if_missing "$PRIMARY_AMILA/fine_tuning/.env.local" "$AMILA_ROOT/fine_tuning/.env.local"
 
-# Per-worktree Xcode build dir so parallel worktrees don't clobber each other
-export AMIGA_PLAYGROUND_BUILD_DIR="${AMIGA_PLAYGROUND_BUILD_DIR:-${TMPDIR:-/tmp}/amiga-playground-build-$(basename "$REPO_ROOT")}"
-echo "    AMIGA_PLAYGROUND_BUILD_DIR=$AMIGA_PLAYGROUND_BUILD_DIR"
-
 if [[ "${SKIP_INSTALL:-}" != "1" ]]; then
   if [[ -f "$AMILA_ROOT/fine_tuning/pyproject.toml" ]]; then
     echo "==> fine_tuning: uv sync"
@@ -68,10 +64,13 @@ if [[ "${SKIP_INSTALL:-}" != "1" ]]; then
     fi
   fi
 
-  if [[ -f "$AMILA_ROOT/AmigaPlayground/Package.swift" ]] && command -v swift >/dev/null 2>&1; then
-    echo "==> AmigaPlayground: swift package resolve"
-    (cd "$AMILA_ROOT/AmigaPlayground" && swift package resolve) || \
-      echo "    warning: swift package resolve failed (Xcode open still works for app target)"
+  if [[ -f "$AMILA_ROOT/mcp-server-vamigaweb/package.json" ]]; then
+    echo "==> mcp-server-vamigaweb: npm ci && npm run build"
+    if command -v npm >/dev/null 2>&1; then
+      (cd "$AMILA_ROOT/mcp-server-vamigaweb" && npm ci && npm run build)
+    else
+      echo "    warning: npm not found — install Node.js 18+ to build mcp-server-vamigaweb"
+    fi
   fi
 else
   echo "==> Skipping package installs (SKIP_INSTALL=1)"
@@ -109,5 +108,7 @@ fi
 echo ""
 echo "aMiLa worktree ready."
 echo "  Playground:  https://github.com/GINNOV/AmigaPlayground (companion repo)"
+echo "               Tip: set AMIGA_PLAYGROUND_BUILD_DIR in your shell when building parallel AmigaPlayground worktrees."
 echo "  Fine-tune:   cd fine_tuning && uv run python serve_playground.py --port 1234"
+echo "  MCP server:  cd mcp-server-vamigaweb && npm test"
 echo "  Note: only one process can bind port 1234 across worktrees."

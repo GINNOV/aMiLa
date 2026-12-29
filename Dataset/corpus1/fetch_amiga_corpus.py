@@ -9,7 +9,6 @@ SOURCES COVERED
   1. GitHub  — repos tagged amiga, amigaos, m68k, ocs/ecs/aga, etc.
   2. Aminet  — src/c and src/asm archive sections (mirror HTTP listing)
   3. Curated repos — hand-picked high-quality Amiga codebases
-  4. GitLab  — public Amiga projects
 
 OUTPUT STRUCTURE
   corpus/
@@ -27,7 +26,7 @@ OUTPUT STRUCTURE
   └── corpus_manifest.jsonl         ← one JSON line per file (for training)
 
 USAGE
-  pip install requests tqdm pygments
+  pip install requests tqdm
   export GITHUB_TOKEN=ghp_...        # strongly recommended — 5 000 req/hr
   python fetch_amiga_corpus.py [--out ./corpus] [--github-only] [--dry-run]
 
@@ -47,13 +46,10 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import time
-import zipfile
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 # ── optional but recommended deps ────────────────────────────────────────────
 try:
@@ -85,17 +81,30 @@ SOURCE_EXTENSIONS = {
     # C / C++
     ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp",
     # Assembly (all common Amiga flavours)
-    ".s", ".S", ".asm", ".ASM", ".a", ".A",
-    ".i", ".inc", ".INC",
+    ".s", ".asm", ".a", ".i", ".inc",
     # AmigaE
-    ".e", ".E",
+    ".e",
     # BASIC / BlitzBasic / AmosPro
     ".bas", ".b", ".bb",
     # Linker / make / build
-    ".mk", "makefile", "GNUmakefile", "smakefile",
+    ".mk",
     # Documentation that contains code snippets
     ".readme", ".guide",
 }
+
+SOURCE_FILENAMES = {
+    "makefile",
+    "gnumakefile",
+    "smakefile",
+}
+
+
+def is_source_file(path: Path) -> bool:
+    """Return True if path matches an allowed source extension or makefile name."""
+    return (
+        path.suffix.lower() in SOURCE_EXTENSIONS
+        or path.name.lower() in SOURCE_FILENAMES
+    )
 
 # GitHub search queries that yield Amiga repositories
 GITHUB_QUERIES = [
@@ -241,20 +250,40 @@ def make_session(token: str | None = None) -> requests.Session:
 #  GitHub helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-def gh_get(session: requests.Session, url: str, params: dict | None = None):
-    """GET a GitHub API endpoint, handle rate-limiting."""
-    while True:
-        r = session.get(url, params=params, timeout=REQUEST_TIMEOUT)
-        if r.status_code == 403 and "rate limit" in r.text.lower():
-            reset = int(r.headers.get("X-RateLimit-Reset", time.time() + 60))
-            wait  = max(reset - time.time(), 10)
-            log.warning("GitHub rate-limited — sleeping %.0fs …", wait)
+def gh_get(session: requests.Session, url: str, params: dict | None = None,
+           max_retries: int = 3):
+    """GET a GitHub API endpoint with bounded rate-limit and network error handling."""
+    for attempt in range(max_retries + 1):
+        try:
+            r = session.get(url, params=params, timeout=REQUEST_TIMEOUT)
+        except requests.RequestException as exc:
+            log.warning("GitHub request failed (%s): %s", url, exc)
+            if attempt >= max_retries:
+                return None
+            time.sleep(2 ** attempt)
+            continue
+
+        if r.status_code == 429 or (
+            r.status_code == 403 and "rate limit" in r.text.lower()
+        ):
+            if attempt >= max_retries:
+                log.warning("GitHub rate-limited %s — giving up after %d retries", url, max_retries)
+                return None
+            retry_after = r.headers.get("Retry-After")
+            if retry_after and retry_after.isdigit():
+                wait = max(int(retry_after), 1)
+            else:
+                reset = int(r.headers.get("X-RateLimit-Reset", time.time() + 60))
+                wait = max(reset - time.time(), 10)
+            log.warning("GitHub rate-limited — sleeping %.0fs (retry %d/%d) …",
+                        wait, attempt + 1, max_retries)
             time.sleep(wait + 2)
             continue
         if r.status_code == 200:
             return r
         log.debug("GitHub %s → %s", url, r.status_code)
         return None
+    return None
 
 
 def search_github_repos(session: requests.Session, query: str,
@@ -289,19 +318,34 @@ def search_github_repos(session: requests.Session, query: str,
 
 def clone_or_update(clone_url: str, dest: Path, refresh: bool = False) -> bool:
     """Git-clone into dest.  Returns True on success."""
+    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if dest.exists():
         if not refresh:
             return True                 # already present
         log.info("refreshing %s", dest.name)
-        rc = subprocess.run(["git", "-C", str(dest), "pull", "--quiet",
-                              "--ff-only"], capture_output=True).returncode
+        try:
+            rc = subprocess.run(
+                ["git", "-C", str(dest), "pull", "--quiet", "--ff-only"],
+                capture_output=True,
+                env=git_env,
+                timeout=300,
+            ).returncode
+        except subprocess.TimeoutExpired:
+            log.warning("git pull timed out: %s", dest)
+            return False
         return rc == 0
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    rc = subprocess.run(
-        ["git", "clone", "--depth=1", "--quiet", clone_url, str(dest)],
-        capture_output=True,
-    ).returncode
+    try:
+        rc = subprocess.run(
+            ["git", "clone", "--depth=1", "--quiet", clone_url, str(dest)],
+            capture_output=True,
+            env=git_env,
+            timeout=300,
+        ).returncode
+    except subprocess.TimeoutExpired:
+        log.warning("clone timed out: %s", clone_url)
+        return False
     if rc != 0:
         log.warning("clone failed: %s", clone_url)
         return False
@@ -332,7 +376,11 @@ def aminet_list_packages(session: requests.Session,
                           base: str, path: str) -> list[dict]:
     """Scrape Aminet directory listing for .lha package links."""
     url = urljoin(base, f"pub/aminet/{path}/")
-    r = session.get(url, timeout=REQUEST_TIMEOUT)
+    try:
+        r = session.get(url, timeout=REQUEST_TIMEOUT)
+    except requests.RequestException as exc:
+        log.warning("Aminet listing failed (%s): %s", url, exc)
+        return []
     if r is None or r.status_code != 200:
         return []
     packages = []
@@ -347,30 +395,55 @@ def aminet_list_packages(session: requests.Session,
 
 def extract_lha_sources(lha_bytes: bytes, dest: Path) -> int:
     """
-    Extract source files from an LhA archive.
-    Uses the `lha` system command if available, else tries python-lhafile.
+    Extract source files from an LhA archive using system lha/lhasa/7z.
+    Skips symlinks and rejects any path escaping the extraction or target dir.
     Returns count of extracted files.
     """
     tmp = dest / "_lha_tmp"
-    tmp.mkdir(parents=True, exist_ok=True)
+    extract_dir = tmp / "extracted"
+    extract_dir.mkdir(parents=True, exist_ok=True)
     lha_path = tmp / "archive.lha"
     lha_path.write_bytes(lha_bytes)
 
     count = 0
-    # Try system lha command
     lha_cmd = shutil.which("lha") or shutil.which("lhasa") or shutil.which("7z")
-    if lha_cmd:
-        cmd = (["7z", "e", str(lha_path), f"-o{tmp}", "-y"]
-               if "7z" in lha_cmd
-               else [lha_cmd, "xqf", str(lha_path), "-w", str(tmp)])
-        subprocess.run(cmd, capture_output=True)
-        for f in tmp.rglob("*"):
-            if f.is_file() and f.suffix.lower() in SOURCE_EXTENSIONS:
-                target = dest / f.relative_to(tmp)
+    try:
+        if lha_cmd:
+            cmd = (
+                [lha_cmd, "x", str(lha_path), f"-o{extract_dir}", "-y"]
+                if Path(lha_cmd).name.startswith("7z")
+                else [lha_cmd, f"xqfw={extract_dir}", str(lha_path)]
+            )
+            try:
+                proc = subprocess.run(cmd, capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                log.warning("lha extraction timed out for %s", dest.name)
+                return 0
+            if proc.returncode != 0:
+                log.warning("lha extraction failed for %s (exit %d)", dest.name, proc.returncode)
+                return 0
+
+            extract_root = extract_dir.resolve()
+            dest_root = dest.resolve()
+            for f in extract_dir.rglob("*"):
+                if f.is_symlink() or not f.is_file():
+                    continue
+                resolved_src = f.resolve()
+                if not resolved_src.is_relative_to(extract_root):
+                    log.warning("skipping archive entry outside extract dir: %s", f)
+                    continue
+                if not is_source_file(f):
+                    continue
+                rel = resolved_src.relative_to(extract_root)
+                target = (dest_root / rel).resolve()
+                if not target.is_relative_to(dest_root):
+                    log.warning("skipping archive entry escaping dest dir: %s", rel)
+                    continue
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(f, target)
+                shutil.copy2(resolved_src, target)
                 count += 1
-    shutil.rmtree(tmp, ignore_errors=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return count
 
 
@@ -419,12 +492,14 @@ def build_manifest(corpus_dir: Path):
         for src_file in sorted(corpus_dir.rglob("*")):
             if not src_file.is_file():
                 continue
+            rel = src_file.relative_to(corpus_dir)
+            if ".git" in rel.parts:
+                continue
             if src_file.name.startswith("_"):
                 continue
-            suffix = src_file.suffix.lower()
-            if suffix not in SOURCE_EXTENSIONS and \
-               src_file.name.lower() not in SOURCE_EXTENSIONS:
+            if not is_source_file(src_file):
                 continue
+            suffix = src_file.suffix.lower()
             try:
                 text = src_file.read_text(encoding="latin-1")   # Amiga Latin-1
             except Exception:
@@ -432,19 +507,18 @@ def build_manifest(corpus_dir: Path):
             # Determine language tag
             if suffix in {".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"}:
                 lang = "c"
-            elif suffix in {".s", ".S", ".asm", ".ASM", ".a", ".A",
-                            ".i", ".inc", ".INC"}:
+            elif suffix in {".s", ".asm", ".a", ".i", ".inc"}:
                 lang = "assembly_m68k"
-            elif suffix in {".e", ".E"}:
+            elif suffix == ".e":
                 lang = "amigae"
             elif suffix in {".bas", ".b", ".bb"}:
                 lang = "basic"
             else:
                 lang = "other"
-            parts = src_file.relative_to(corpus_dir).parts
+            parts = rel.parts
             source_group = parts[0] if parts else "unknown"
             record = {
-                "path":   str(src_file.relative_to(corpus_dir)),
+                "path":   str(rel),
                 "source": source_group,
                 "lang":   lang,
                 "bytes":  src_file.stat().st_size,
@@ -466,13 +540,15 @@ def print_stats(corpus_dir: Path):
     for src_file in corpus_dir.rglob("*"):
         if not src_file.is_file() or src_file.name.startswith("_"):
             continue
-        suffix = src_file.suffix.lower()
-        if suffix not in SOURCE_EXTENSIONS and \
-           src_file.name.lower() not in SOURCE_EXTENSIONS:
+        rel = src_file.relative_to(corpus_dir)
+        if ".git" in rel.parts:
             continue
-        stats.setdefault(suffix or src_file.name, {"files": 0, "bytes": 0})
-        stats[suffix or src_file.name]["files"] += 1
-        stats[suffix or src_file.name]["bytes"] += src_file.stat().st_size
+        if not is_source_file(src_file):
+            continue
+        key = src_file.suffix.lower() or src_file.name.lower()
+        stats.setdefault(key, {"files": 0, "bytes": 0})
+        stats[key]["files"] += 1
+        stats[key]["bytes"] += src_file.stat().st_size
 
     print("\n── Corpus statistics ───────────────────────────────────")
     total_files = total_bytes = 0
@@ -540,11 +616,15 @@ def main():
                     break
                 time.sleep(1)
 
-        # Add curated list (may already be in seen_repos — deduplicate)
+        # Add curated list (case-insensitive deduplication)
+        seen_lower = {name.lower() for name in seen_repos}
+        curated_set = {name.lower() for name in CURATED_REPOS}
         for full_name in CURATED_REPOS:
-            if full_name in seen_repos:
+            key = full_name.lower()
+            if key in seen_lower:
                 continue
             seen_repos.add(full_name)
+            seen_lower.add(key)
             r = gh_get(session, f"https://api.github.com/repos/{full_name}")
             if r:
                 all_repos.append(r.json())
@@ -560,7 +640,7 @@ def main():
         with tqdm(total=len(all_repos), desc="cloning repos") as bar:
             for repo in all_repos:
                 full = repo["full_name"]
-                is_curated = full in set(CURATED_REPOS)
+                is_curated = full.lower() in curated_set
                 base = curated_dir if is_curated else github_dir
                 dest = base / full.replace("/", "__")
                 bar.set_description(full[:45])

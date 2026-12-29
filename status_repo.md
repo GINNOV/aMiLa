@@ -1,98 +1,57 @@
-# 📊 Repository Status & Test Validation Report (aMiLa)
+# Repository Status & Validation Report (`aMiLa`)
 
-This document provides a comprehensive overview of the **aMiLa** repository health, compiler pipelines, and multi-layered visual validation systems.
-
----
-
-## 🟢 1. Overall Status Summary
-
-* **Build Integrity**: `100% Green / Stable`
-* **macOS SwiftUI App**: `** BUILD SUCCEEDED **` (Warning-free, target arm64-apple-macosx14.0)
-* **TypeScript MCP Server**: `** BUILD SUCCEEDED **` (tsconfig compliant, 0 errors)
-* **LoRA Dataset Compiler Validation**: `100% Verified Compilable` (448 Gold-Standard 68k ASM files)
-* **Visual Regression Pathway**: `Dual-Path Enabled` (WKWebView embedded simulation + Playwright MCP server)
+This document summarizes the current standalone **aMiLa** repository components, test coverage, and CI checks.
 
 ---
 
-## 🛠️ 2. Architectural Components
+## 1. Repository Layout
 
-```mermaid
-graph TD
-    A[Raw Amiga ASM/C Sources] -->|Crawl & Filter| B(Dataset Preparation Pipeline)
-    B -->|VASM Local Compiler Verification| C{Compiles Successfully?}
-    C -->|No| D[Discard / Fix]
-    C -->|Yes| E[Gold-Standard JSONL Dataset]
-    E -->|Apple Silicon MLX GPU LoRA Fine-Tuning| F[Adapter Fused Model Folder]
-    F -->|MLX-LM Local HTTP Server| G[LM Studio Compatible REST API]
-    
-    H[SwiftUI macOS Playground IDE] -->|REST API SSE Stream| G
-    H -->|Local vasmm68k_mot Execution| I[Amiga Hunk Executable]
-    H -->|amitools xdftool Execution| J[Bootable OFS Floppy ADF]
-    J -->|Run / Test| K[Emulator / Physical Amiga]
+| Directory | Purpose |
+| :--- | :--- |
+| `fine_tuning/` | Apple Silicon MLX inference server (`serve_playground.py`), model downloader (`download_model.sh`), deploy helper (`deploy.sh`), and `vasm` compile-gate scorer (`tools/minimal_sealed_asm.py`). |
+| `mcp-server-vamigaweb/` | TypeScript MCP server wrapping Playwright + `vAmigaWeb` (`src/index.ts`, `src/helpers.ts`). |
+| `Dataset/` | `corpus1/fetch_amiga_corpus.py` corpus builder plus vendored third-party training corpora (`corpus2/`, `corpus3/`). |
+| `scripts/` | Worktree bootstrap helper (`setup-worktree.sh`). |
+
+The native macOS SwiftUI IDE (`AmigaPlayground`) and its Swift tests live in the companion repository [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground).
+
+---
+
+## 2. Automated Tests & CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request:
+
+- **Python & Shell (`python-and-shell`)**
+  - `python3 -m py_compile` on `fine_tuning/serve_playground.py`, `fine_tuning/tools/minimal_sealed_asm.py`, and `Dataset/corpus1/fetch_amiga_corpus.py`.
+  - `bash -n` on `scripts/setup-worktree.sh`, `fine_tuning/deploy.sh`, and `fine_tuning/download_model.sh`.
+  - `pytest -v fine_tuning/tests` covering:
+    - `motorola_format()` (labels, `EQU`/`=`/`MACRO`, opt-in `SECTION` injection, and live `vasmm68k_mot` check when installed),
+    - `extract_asm()` (fenced tags including `m68k`/`68k` and stray fence cleanup),
+    - subprocess timeout/missing-binary error handling and fail-fast `--compile-backend target-gate` behavior,
+    - `serve_playground.py` `prepare_argv()` (`--flag=value`, `--help`, defaults, relative path resolution),
+    - `fetch_amiga_corpus.py` (`is_source_file`, `lha`/`lhasa` flags, symlink rejection, `.git/` exclusion).
+- **MCP Server (`mcp-server`)**
+  - `npm ci && npm test` compiles TypeScript (`tsc`) and runs Node built-in unit tests (`node --test build/helpers.test.js`) covering `validateAdfPath`, `clampDurationMs`, `requireString`, and `LogBuffer`.
+
+---
+
+## 3. Model Artifact Verification
+
+The shipped adapter metadata is tracked in [`fine_tuning/runtime/model_version.json`](fine_tuning/runtime/model_version.json):
+
+- Base model: `mlx-community/Qwen2.5-Coder-3B-Instruct-4bit`
+- Adapter repo: [`bmove/amiga-playground-asm`](https://huggingface.co/bmove/amiga-playground-asm)
+- `fine_tuning/download_model.sh` verifies the downloaded `adapters.safetensors` SHA-256 against `model_version.json`.
+- Compile-gate benchmark: [`fine_tuning/tools/fixtures/benchmark.json`](fine_tuning/tools/fixtures/benchmark.json) (140 ASM entries covering **35 unique prompts × 4 seeds** across 7 families). `minimal_sealed_asm.py` deduplicates identical greedy (`temp=0`) generations by default and reports both total cases and unique prompt counts.
+
+---
+
+## 4. Verification Commands
+
+```bash
+# Python unit tests (from fine_tuning/)
+cd fine_tuning && uv run pytest -v
+
+# TypeScript build & unit tests (from mcp-server-vamigaweb/)
+cd mcp-server-vamigaweb && npm ci && npm test
 ```
-
-### A. AmigaPlayground.app (SwiftUI Desktop IDE — companion repo [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground))
-A retro-themed IDE featuring custom HSL Workbench orange and Amiga deep-blue styling. 
-* **Key Integrations**: 
-  * Live async `Process` compiler calls to `/usr/local/bin/vasmm68k_mot` via NDK 3.9 targets.
-  * ADF creation using `amitools` (`xdftool`) inside local `.venv/bin/xdftool`.
-  * Dynamic scanning of `.rom` and `.zip` Kickstarts in the configured local Kickstart firmware directory.
-  * **Option B In-App Emulation**: Embedded `WKWebView` wrapping `vamigaweb.github.io` with a custom JavaScript drag-and-drop simulation engine executing base64 floppy payload injections with 100% reliability.
-
-### B. mcp-server-vamigaweb (Playwright MCP Server)
-A standalone, modular TypeScript MCP server packaging Playwright automated tools.
-* **Key Features**:
-  * Enables external AI assistants (Claude, Cursor, Roo Code) to run automated, headful/headless visual regressions.
-  * **Tools Expose**:
-    * `launch_emulator(adfPath, headful)`: Initiates WebAssembly canvas loader and injects the floppy.
-    * `take_screenshot(sessionId)`: Captures precise canvas-bound PNG graphics.
-    * `send_input(sessionId, key, durationMs)`: Simulates micro-keyboard inputs.
-    * `close_session(sessionId)`: Cleanly destroys resources.
-
----
-
-## 🛡️ 3. Testing Validation Surface (Zero-Defect Philosophy)
-
-To ensure maximum generative stability for low-level Motorola 68k assembly code, we established a **ground-truth validation surface** combining static compilers, native Swift unit tests, active sandboxed IDE runs, and programmatic visual audits.
-
-### I. Native Swift Unit Tests Suite (8/8 Green)
-We integrated 8 comprehensive, target-bound unit tests under `AmigaPlaygroundTests.swift` validating both internal compiler adapters, configuration mechanisms, API network runloops, and formatting subsystems:
-1. **`testMapRamToKb`**: Asserts chip/fast RAM boundary sizes convert accurately to KB numbers for the emulator configuration keys.
-2. **`testEmulatorGetAvailableRoms`**: Asserts local Kickstart firmware directories are scanned and filtered dynamically to ignore hidden dotfiles and match only `.rom` / `.zip` assets.
-3. **`testVasmCompilerSuccess`**: Spawns a sandboxed compilation on valid 68k assembly to assert zero-error outputs.
-4. **`testVasmCompilerFailure`**: Asserts syntax failures emit readable Diagnostics logs.
-5. **`testGenerateBootableADF`**: Compiles an executable block and invokes `xdftool` to write a bootable floppy, asserting that the resulting raw `.adf` image is exactly **901,120 bytes** (perfect 3.5" DD standard).
-6. **`testOllamaNDJSONStreamingParser`**: Validates async Ollama JSON parsing.
-7. **`testOpenAISSEStreamingParser`**: Validates event-driven Server-Sent Events (SSE) parsing.
-8. **`testOllamaServiceApiUrl`**: Asserts endpoint generation logic matches provider configurations (`Ollama` vs `LM Studio`) and custom URL overrides.
-
-### II. The VASM Compiler Validation Gate
-Standard unit tests cannot verify 16-bit timing loops or hardware register calls. The dataset pipeline ([prepare_dataset.py](fine_tuning/prepare_dataset.py)) solves this:
-* **Static Analysis & Filtering**: Crawls 1,131 ASM templates.
-* **Compilation Gate**: Spawns an async compiler process on each block. Only records that output **zero errors** are written to the training `.jsonl` corpus.
-* **Zero-relocation-error constraints**: Structured templates to keep `CODE` and `DATA` variables in a unified section (`SECTION Code,CODE`), resolving VASM hunk-relocation conflicts entirely.
-* **Result**: **100% of our fine-tuning model's training dataset (448 records)** is compilable, ensuring highly precise and compilable code generation.
-
-### III. Change Risk Anti-Patterns (CRAP) Index Compliance
-We keep our CRAP index extremely low:
-$$CRAP(m) = Comp(m)^2 \times (1 - Cov(m))^3 + Comp(m)$$
-* **Linear Helper Scripts**: All pre-processing code (`split_dataset.py`, `prepare_dataset.py`) features very low cyclomatic complexity ($Comp < 5$), ensuring a stable, minor risk of change errors.
-* **Zero-Latency Sandbox Loop**: The SwiftUI playground runs compilation checks instantly upon hitting **`[F5]`**, completing verification in **under 50ms**.
-
-### IV. Dual-Path Visual Emulation
-We offer both manual and automated visual regression pathways to confirm code produces the expected retro raster graphics or sine-wave audio channels:
-
-| Path Type | Tool Integration | Core Purpose |
-| :--- | :--- | :--- |
-| **Manual Verification** | Embedded WebKit WKWebView | Real-time visual feedback for the developer within the IDE (loaded on tab switch or **`[F7]`** compile trigger). |
-| **Automated Verification** | Playwright MCP Server | External AI-driven headful/headless pixel comparisons, verifying bootblock sequences and screen states programmatically. |
-
----
-
-## 📈 4. Verification Checklists
-
-- [x] **AmigaPlayground Swift Codebase**: Builds with zero compilation errors (`xcodebuild` checked; now in [`GINNOV/AmigaPlayground`](https://github.com/GINNOV/AmigaPlayground)).
-- [x] **8 Native Swift Unit Tests**: 100% Green (`swift test` and `xcodebuild test` fully passing).
-- [x] **vAmigaWeb MCP Server**: Bundles successfully (`tsc` compiled).
-- [x] **OFS ADF Formatting Tool (`amitools`)**: Configured and executing inside `.venv/bin/xdftool`.
-- [x] **Repository Links**: Restructured `README.md` to point strictly to the owner's open-source issue tracker at [`GINNOV/aMiLa`](https://github.com/GINNOV/aMiLa).

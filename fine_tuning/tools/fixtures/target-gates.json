@@ -19,9 +19,9 @@
     "kickstart" : "KS1.3",
     "model" : "A500",
     "resetState" : "cold",
-    "romPath" : "\/Users\/megov\/Documents\/FS-UAE\/Kickstarts\/Kickstart v1.3 r34.005 (1987-12)(Commodore)(A500-A1000-A2000-CDTV)[!].rom",
+    "romPath" : "",
     "romSha256" : "ee05862d8102a08436ac4056da7d549db31625c7d47b24dfb7b3c9a5c113ca53",
-    "runtimeDriverExecutable" : "\/Volumes\/AIWork\/code\/littlethings\/Amiga\/aMiLa\/AmigaPlayground\/script\/vamiga_runtime_driver.rb",
+    "runtimeDriverExecutable" : "",
     "runtimeDriverSha256" : "7bb796e92b1c7c85d896d8c7e760411cdb937e5396ee4e45aae7dd6fc3356b09",
     "startupTimeoutSeconds" : 12
   },

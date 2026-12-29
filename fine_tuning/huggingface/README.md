@@ -607,7 +607,7 @@ not their entire brain.
 - **Compile-gate ≠ hardware truth.** Passing `vasm` does not prove copper timing, blitter safety in every scene, or legal ROM usage.
 - **Single-file bias.** Multi-module projects, linker scripts, and full games are out of scope for v0.1.
 - **OCS / 68000 focus.** AGA, 68020+ ISAs, and modern cross-dev C toolchains are not the sealed target.
-- **Local weights.** This repo is an adapter; respect the base model license as well as Apache-2.0 on the adapter packaging.
+- **Local weights.** This repo is an adapter; respect the base model license as well as Apache-2.0 on the Hugging Face adapter card and packaging. Code in the `GINNOV/aMiLa` GitHub repository is licensed under the MIT License (`LICENSE`).
 - **No Kickstart redistribution.** You must supply legally obtained ROMs for emulators yourself.
 
 ---
